@@ -199,7 +199,7 @@ class WebTests(unittest.TestCase):
         self.assertEqual(m2["qoder:cn:q1"]["identity"], "uid-q1")
 
     def test_autofill_rejects_global_for_domestic_only_clients(self):
-        """WorkBuddy/Trae 国际版点自动获取会误绑国内账号，应直接拒绝。"""
+        """Trae 国际版无签到活动，自动获取应直接拒绝（WorkBuddy 国际版已支持自动获取）。"""
         with tempfile.TemporaryDirectory() as td:
             state, ctx = make_state(Path(td))
             server = create_server(ctx, host="127.0.0.1", port=0)
@@ -208,8 +208,8 @@ class WebTests(unittest.TestCase):
             try:
                 with self.assertRaises(urllib.error.HTTPError) as cm:
                     urllib.request.urlopen(
-                        f"http://{host}:{port}/api/autofill?platform=workbuddy"
-                        "&version=global&id=wb-gl-01", timeout=5)
+                        f"http://{host}:{port}/api/autofill?platform=trae"
+                        "&version=global&id=trae-gl-01", timeout=5)
                 self.assertEqual(cm.exception.code, 400)
                 body = json.loads(cm.exception.read().decode("utf-8"))
                 self.assertIn("国内版客户端", body["error"])

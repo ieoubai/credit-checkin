@@ -543,19 +543,21 @@ class WebHandler(BaseHTTPRequestHandler):
                 platform = qs.get("platform", [""])[0]
                 version = qs.get("version", ["cn"])[0]
                 account_id = qs.get("id", [""])[0]
-                if version != "cn" and platform in ("workbuddy", "trae"):
+                if platform == "trae" and version != "cn":
                     self._send_json({"ok": False, "error":
                                      "本机只有国内版客户端登录态，自动获取会误绑国内账号；"
                                      "该版本无签到活动，无需获取凭据"}, 400)
                     return
                 if platform == "workbuddy":
                     from .autofill import auto_detect
-                    result = auto_detect()
+                    result = auto_detect(version)
                     fields = {"uid": result.get("uid", ""), "domain": result.get("domain", ""),
                               "account_name": result.get("nickname") or result.get("uin", ""),
                               "phone": result.get("phone", "")}
+                    if result.get("endpoint"):
+                        fields["endpoint"] = result["endpoint"]
                     token = result.get("token", "")
-                    label = "WorkBuddy"
+                    label = "WorkBuddy 国际版" if version != "cn" else "WorkBuddy"
                 elif platform == "trae":
                     from .autofill_trae import auto_detect as trae_detect
                     result = trae_detect()

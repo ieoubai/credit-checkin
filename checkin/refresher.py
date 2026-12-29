@@ -133,7 +133,7 @@ class TokenRefresher:
         try:
             if platform == "workbuddy":
                 from .autofill import auto_detect
-                result = auto_detect()
+                result = auto_detect(account.version or "cn")
             elif platform == "trae":
                 from .autofill_trae import auto_detect
                 result = auto_detect()
@@ -208,11 +208,13 @@ class TokenRefresher:
         if platform == "workbuddy":
             # 客户端自己会续期，直接重新解密最新登录态
             from .autofill import auto_detect
-            result = auto_detect()
+            result = auto_detect(account.version or "cn")
             if not result.get("ok"):
                 return False, f"本机重取失败: {result.get('error')}"
             fields = dict(cred.fields)
             fields.update({"uid": result.get("uid", ""), "domain": result.get("domain", "")})
+            if result.get("endpoint"):
+                fields["endpoint"] = result["endpoint"]
             self._save(account, result["token"], fields, "")
             self.last_token = result["token"]
             return True, "已从本机 WorkBuddy 客户端重新解密最新 token"

@@ -16,7 +16,7 @@
 | Trae 国内版      | ✅ 可用  | `checkin_credits/status` → `claim`，需要 16 位设备号 |
 | Qoder 国内版     | ✅ 可用  | 活动列表 → `campaigns/{id}/claim`                 |
 | Qoder 国际版     | ✅ 可用  | 同上（`openapi.qoder.sh`），需要 PAT 或本机客户端登录态       |
-| WorkBuddy 国际版 | ⛔ 已禁用 | 无手动领取入口，每日活跃奖励按使用自动发放                         |
+| WorkBuddy 国际版 | ✅ 可用  | `www.workbuddy.ai` 每日签到：25 基础积分 + 满 3/7/14 天加赠       |
 | Trae 国际版      | ⛔ 已禁用 | 没有每日签到活动                                      |
 
 被禁用的版本在代码中强制不执行：即使在配置里手动改成 `enabled: true` 也不会运行，面板会直接拒绝启用并说明原因。
@@ -209,7 +209,7 @@ python -m checkin web --port 9000 --no-browser
 进面板后的顺序：
 
 1. **账号配置 → 添加账号**：选平台和版本、填个备注名即可，账号 ID 自动分配（如 `qoder-gl-01`）。
-2. **配置凭据**：WorkBuddy / Trae **国内版**和 Qoder 支持**自动获取本机凭据**（Windows），Qoder 还支持**设备授权登录**（浏览器确认）；也可手动粘贴 token。WorkBuddy / Trae **国际版没有签到活动**，且本机通常只有国内版客户端登录态，自动获取会误绑国内账号，因此面板会拒绝自动获取，请手动填写该国际版账号的 token。
+2. **配置凭据**：WorkBuddy 国内版/国际版、Trae 国内版和 Qoder 都支持**自动获取本机凭据**（Windows），Qoder 还支持**设备授权登录**（浏览器确认）；也可手动粘贴 token。WorkBuddy 国际版要本机安装并登录过 WorkBuddy 国际版客户端（`workbuddyai`）；Trae 国际版没有签到活动，面板会拒绝自动获取。
 3. **立即签到**（或先点 **模拟运行** 验证流程）。
 4. **每日自动签到**：填好时间点，点「开启每日自动签到」注册本机计划任务。
 

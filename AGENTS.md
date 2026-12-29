@@ -145,9 +145,12 @@ D:\Program Files\workBuddy\
 
 早期 `verdicts` 没覆盖 401，失败被记成 `skipped`，看起来像"今天没活动"。现在契约里显式加了 `fatal` / `auth` 规则：明确提示凭据失效，先尝试 `refresher.py` 的 deviceToken 续期再重试一次。排障时先看 `python -m checkin errors` 的原始响应，别只看当日状态。
 
-### WorkBuddy / Trae 国际版：根本没有签到活动
+### WorkBuddy 国际版：2026-12-29 起有签到活动（Trae 国际版仍没有）
 
-Trae Global 没有每日签到入口；WorkBuddy Global 定价页写的「每日活跃奖励 30 积分/天」是按使用自动发放，无法手动领取。两者在 `models.UNSUPPORTED_VERSIONS` 中强制禁用，`config.load_config()` 与 `manage.set_account_enabled()` 都会拒绝启用——**不要为了"让界面能点"而删掉这层保护**。额度查询虽然与签到接口独立，但国际版额度接口经实测也不可用（WorkBuddy Global 没有可配置国际网关、Trae Global 网关返回 404），最终按版本跳过查询、显示中性「未提供活动签到」，不要把它显示成红色报错。
+- WorkBuddy Global 已在 `www.workbuddy.ai` 上线「签到领积分」：每日基础 25 积分，累计满 3/7/14 天另有加赠。接口路径与国内版一致（`/v2/billing/meter/checkin-activity-status`、`/v2/billing/meter/daily-checkin`），额度接口 `/billing/meter/get-user-resource-summary` 也可用（2026-12-29 实测，185/185）。契约 `contracts/workbuddy.global.json` 已标 `active`，并从 `models.UNSUPPORTED_VERSIONS` 移除。
+- 国际版与国内版是两套完全独立的客户端/登录态：登录态文件 `CodeBuddyExtension/Data/Public/auth/workbuddy-desktop-ai.info`，运行时 `workbuddyai\versions\<v>\WorkBuddyAI-app.exe`，进程名 `WorkBuddyAI` / `WorkBuddyAI-app`，域名 `www.workbuddy.ai`。`autofill.py` 用 `_PROFILES` 按 `version` 选择对应文件/运行时；`auto_detect("global")` 返回 `endpoint=https://www.workbuddy.ai`，自动保存进凭据字段（契约 `${cred.endpoint}` 和额度查询都靠它）。
+- 国际版接口需要 `X-User-Id` + `X-Domain` 头；`X-Domain` 用登录态里的 `www.workbuddy.ai`。
+- Trae Global 仍无每日签到入口，继续在 `models.UNSUPPORTED_VERSIONS` 中强制禁用，`config.load_config()` 与 `manage.set_account_enabled()` 会拒绝启用——**不要为了"让界面能点"而删掉这层保护**。
 
 ### Web 面板：旧后端进程导致新按钮 404
 
@@ -177,7 +180,7 @@ Trae Global 没有每日签到入口；WorkBuddy Global 定价页写的「每日
 - **到期按「日期」合并**：同一天到期的多笔积分要相加（688.28 + 100 = 788），取当天最早一笔的时间；按精确时间戳分组会拆成两行，数量对不上 cc-switch。超远（10 年以上）视为永不过期；`CapacityType==4` 且按天切片的资源跳过。
 - **Trae 的「最近到期」必须跳过已用完的包**：`user_entitlement_pack_list[]` 里每包带 `entitlement_base_info.quota.credits_limit`（总额）和 `usage.credits_amount`（已用）。只取最早 `end_time` 会显示「每月登录赠送 500 分（已用完）11-30 到期」，但实际可用积分是签到奖励、12 月才到期——用户会以为积分明天就全没了。正确做法（`quota._trae_earliest_expiry()`）：算 `limit - used`，只剩余额 > 0 的包参与，按日期合并后取最早那天并带上该批积分数；没额度上限的基础「免费」包跳过；老响应没有 `credits_limit` 时退回最早 `end_time` 但不显示积分数。回归测试：`test_expiry_skips_used_up_packs`、`test_expiry_merges_same_day_packs`。
 - 缓存 5 分钟（`QuotaCache`，进程内），页面「刷新额度」传 `force=1` 跳过；单账号失败降级为 `ok=false` + 明确 `reason`，不影响其它账号。API `/api/quota`，新增能力标记 `quota.overview` 并加入前端 `REQUIRED_CAPS`，避免旧后端 404 时页面无提示。
-- **国际版额度查询的最终决定：按 `UNSUPPORTED_VERSIONS` 跳过，显示中性「未提供活动签到」**。中间曾改成真实查询（Trae Global 走 `api.trae.com`，WorkBuddy Global 用凭据自带 endpoint），实测 WB 无国际网关、Trae Global 返回 404，用户明确要求「别这样报错了」。现在 `_fetch_one()` 直接标记 `no_activity=True` + reason「未提供活动签到」并 return，不解析凭据、不发网络；前端靠 `no_activity` 把套餐列显示灰色提示、其余列显示「—」。各平台函数里的国际网关逻辑保留，日后接口支持时去掉跳过即可。其它版本真实失败仍保留明确 reason。回归测试：`test_global_versions_skip_quota_with_neutral_message`、`test_http_404_on_supported_version_keeps_explicit_reason`、`test_credentials_default_endpoint_only_for_cn`。
+- **额度查询的国际版现状**：Trae Global 仍按 `UNSUPPORTED_VERSIONS` 跳过、显示中性「未提供活动签到」（`api.trae.com` 网关 404）；**WorkBuddy Global 自 2026-12-29 起真实查询额度**（`https://www.workbuddy.ai`，要求凭据里有 `endpoint`，自动获取会带上；没填时提示填写而不是偷偷用国内网关）。`_fetch_one()` 的 `no_activity=True` 逻辑保留给仍无活动的版本，其它版本真实失败仍保留明确 reason。回归测试：`test_global_versions_skip_quota_with_neutral_message`、`test_workbuddy_global_queries_with_endpoint`、`test_http_404_on_supported_version_keeps_explicit_reason`、`test_credentials_default_endpoint_only_for_cn`。
 - 额度展示放在「今日概览 → 今日各账号状态」卡片内部（和签到记录同一张表区域），**不要**单独占「账号配置」页的卡片：账号配置页已经有账号表格 + 自动签到 + 登录态探测，再来一张额度卡太挤。前端 `loadOverview()` 负责拉额度并绑定刷新按钮，`LOADERS.accounts` 不再调用 `loadQuota()`。
 - token 是否过期以实际返回为准：同一账号不同时间可能 401，也可能是接口结构没对上而被误判为失败，先看原始响应再下结论。测试用 mock，不依赖真实网络与真实 token。
 - **网络抖动要重试、异常类名不能给用户看**：用户截图曾出现额度表套餐/剩余列直接显示 `URLError` / `TimeoutError` 英文类名（`_post_json()` 里 `raise RuntimeError(type(exc).__name__)` 导致），看着像程序坏了，其实只是偶发网络抖动。现在 `_post_json()` 对 `OSError`（连接失败/DNS/超时）自动重试一次再定性，失败文案固定为中文「网络连接失败，请检查网络后重试」/「连接超时，请稍后重试」；HTTP 4xx（含凭据失效）是确定性失败，**不重试**。`_fetch_one()` 的兜底也从异常类名改为中文「查询失败，请稍后重试」。回归测试：`test_post_json_retries_once_on_network_glitch`、`test_post_json_network_errors_use_chinese_reason`、`test_post_json_http_error_is_not_retried`。
@@ -189,7 +192,7 @@ Trae Global 没有每日签到入口；WorkBuddy Global 定价页写的「每日
 - **Windows 时区**：`zoneinfo` 可能缺 tzdata，配置校验放行 `utils.get_tz()` 内置的别名（`Asia/Shanghai` / `UTC+8` / `UTC` 等）。
 - **测试隔离**：任何会写配置/保险库的测试都要设置 `CHECKIN_HOME` 指向临时目录（见 `tests/test_manage.py`），否则会污染真实 `data/vault.json`。
 - **账号 ID**：由 `manage.next_account_id()` 自动生成（`平台缩写-版本-序号`，如 `qoder-gl-01`），只作为内部去重键，不要让用户手填。
-- **国际版复用国内凭据时留空、不显示同名账号**：WorkBuddy/Trae 的 `/api/autofill` 只探测国内客户端，给 global 账号点「自动获取」会把国内身份写进去。`/api/autofill` 对 global 直接返回 400；`web._identity_context()` 按 uid（或账号名）与 cn 比对，命中就清空 identity/phone/uid。**本机没有国际版登录态时宁可留空，也不要拿国内账号名冒充国际版账号**，更不要显示「与国内版同账号」这类用户看不懂的标记（用户明确否决过）。原因只在账号配置页的提示里说明。Qoder 国际版有独立客户端，不套这条规则。
+- **国际版凭据不能复用国内登录态**：`/api/autofill` 现在支持 WorkBuddy 国际版（读 `workbuddy-desktop-ai.info` + `WorkBuddyAI-app.exe`，与国内版隔离），仍拒绝 Trae 国际版（400）。`web._identity_context()` 保留保护：global 账号的 uid/账号名与 cn 相同（说明存的是国内登录态）时清空 identity/phone/uid 并提示未获取到真实账号。**本机没有国际版登录态时宁可留空，也不要拿国内账号名冒充国际版账号**，更不要显示「与国内版同账号」这类标记（用户明确否决过）。Qoder 国际版有独立客户端，不套这条规则。
 - **Qoder 旧凭据的真实名称**：老版本保存凭据时只写了 uid，面板会把 UUID 当成账号名。`_vault_identity_map()` 对没有 `account_name` 的 Qoder 账号，用本机对应版本客户端的 `auto_detect(version)` 补真实名称（进程内缓存 5 分钟，只取 name/phone，不碰 token）；补不到才退回 uid。实测 CN=`aliyun2275463430`、Global=`xin tu`。
 - **表格宽度与行高**：账号信息（备注名 + 真实账号）单独一列、`.acctinfo` 单行省略号；「账号」列只放 ID + 平台版本，避免撑高行。今日状态表不要放「次数」（用户看不懂）、「补跑」（恒为否，且不做跨天补签）、「平台/版本」（账号 ID 已含）这几列，否则窄屏会横向溢出。
 

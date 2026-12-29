@@ -79,8 +79,7 @@ class ManageTests(unittest.TestCase):
     def test_unsupported_version_cannot_be_enabled(self):
         """无签到活动的版本：可以停用，但拒绝启用/新增，避免每天白跑。"""
         for platform, version, account_id in (
-                ("trae", "global", "trae-gl-01"),
-                ("workbuddy", "global", "wb-gl-01")):
+                ("trae", "global", "trae-gl-01"),):
             with self.assertRaises(manage.ManageError):
                 manage.set_account_enabled(self.config, platform, version, account_id, True)
             with self.assertRaises(manage.ManageError):
@@ -89,6 +88,16 @@ class ManageTests(unittest.TestCase):
                 manage.add_account(self.config, platform, version, "")
             self.assertTrue(
                 manage.set_account_enabled(self.config, platform, version, account_id, False))
+
+    def test_workbuddy_global_can_now_be_enabled(self):
+        """WorkBuddy 国际版已上线每日签到活动，必须能从配置里启用。"""
+        self.assertTrue(
+            manage.set_account_enabled(self.config, "workbuddy", "global", "wb-gl-01", True))
+        raw = manage.read_raw(self.config)
+        acc = raw["platforms"]["workbuddy"]["versions"]["global"]["accounts"][0]
+        self.assertTrue(acc["enabled"])
+        self.assertTrue(
+            manage.set_version_enabled(self.config, "workbuddy", "global", True))
 
     def test_unsupported_version_forced_disabled_in_config(self):
         """即使手改配置把它打开，加载时也必须强制停用。"""

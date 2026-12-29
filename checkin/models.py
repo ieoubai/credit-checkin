@@ -30,10 +30,8 @@ class Version(str, Enum):
 # 这些平台版本本身没有签到活动：保留配置行可以，但永远不执行（plan 会强制停用）
 UNSUPPORTED_VERSIONS: Dict[tuple, str] = {
     ("trae", "global"): "Trae 国际版（trae.ai）没有每日签到 / 领取 Credits 活动",
-    ("workbuddy", "global"): (
-        "WorkBuddy 国际版没有每日签到 / 领取入口；其「每日活跃奖励」是按使用自动发放，"
-        "无需也无法手动签到"
-    ),
+    # WorkBuddy 国际版 2026-12-29 起有「签到领积分」活动（25 基础分/天 + 阶梯加赠），
+    # 已从本列表移除；契约见 contracts/workbuddy.global.json。
 }
 
 

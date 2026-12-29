@@ -29,21 +29,62 @@ class AutoCredentialError(RuntimeError):
 
 AUTH_REL = os.path.join("CodeBuddyExtension", "Data", "Public", "auth", "workbuddy-desktop.info")
 
+# 国内版与国际版是两个独立客户端：登录态文件、安装目录、进程名、运行时 exe 都不一样。
+# - 国内版：WorkBuddy.exe / versions/<v>/WorkBuddy-app.exe，登录态 workbuddy-desktop.info
+# - 国际版：WorkBuddyAI.exe / versions/<v>/WorkBuddyAI-app.exe，登录态 workbuddy-desktop-ai.info
+# 国际版接口在 https://www.workbuddy.ai（路径与国内版一致），自动获取时把 endpoint 一并写入。
+_PROFILES: Dict[str, Dict[str, Any]] = {
+    "cn": {
+        "label": "WorkBuddy",
+        "auth_file": "workbuddy-desktop.info",
+        "auth_rel": AUTH_REL,
+        "home_dir": ".workbuddy",
+        "env_auth": "WORKBUDDY_AUTH_FILE",
+        "env_exe": "WORKBUDDY_EXE",
+        "processes": ("WorkBuddy", "WorkBuddy-app"),
+        "process_keyword": "workbuddy",
+        "install_dirs": ("WorkBuddy",),
+        "launcher": "WorkBuddy.exe",
+        "app_names": ("WorkBuddy-app.exe", "WorkBuddy.exe"),
+        "endpoint": "",
+    },
+    "global": {
+        "label": "WorkBuddy 国际版",
+        "auth_file": "workbuddy-desktop-ai.info",
+        "auth_rel": os.path.join("CodeBuddyExtension", "Data", "Public", "auth",
+                                 "workbuddy-desktop-ai.info"),
+        "home_dir": ".workbuddyai",
+        "env_auth": "WORKBUDDY_AI_AUTH_FILE",
+        "env_exe": "WORKBUDDY_AI_EXE",
+        "processes": ("WorkBuddyAI", "WorkBuddyAI-app"),
+        "process_keyword": "workbuddyai",
+        "install_dirs": ("workbuddyai",),
+        "launcher": "WorkBuddyAI.exe",
+        "app_names": ("WorkBuddyAI-app.exe", "WorkBuddyAI.exe"),
+        "endpoint": "https://www.workbuddy.ai",
+    },
+}
 
-def auth_file_candidates() -> list:
-    override = os.environ.get("WORKBUDDY_AUTH_FILE", "").strip()
+
+def _profile(version: str = "cn") -> Dict[str, Any]:
+    return _PROFILES["global" if str(version or "cn").lower() == "global" else "cn"]
+
+
+def auth_file_candidates(version: str = "cn") -> list:
+    profile = _profile(version)
+    override = os.environ.get(profile["env_auth"], "").strip()
     if override:
         return [Path(override)]
     home = Path.home()
     local = os.environ.get("LOCALAPPDATA") or str(home / "AppData" / "Local")
     return [
-        Path(local) / AUTH_REL,
-        home / ".workbuddy" / "auth" / "workbuddy-desktop.info",
+        Path(local) / profile["auth_rel"],
+        home / profile["home_dir"] / "auth" / profile["auth_file"],
     ]
 
 
-def find_auth_file() -> Optional[Path]:
-    for p in auth_file_candidates():
+def find_auth_file(version: str = "cn") -> Optional[Path]:
+    for p in auth_file_candidates(version):
         if p.is_file():
             return p
     return None
@@ -103,7 +144,8 @@ def _is_electron_runtime(path: Path) -> bool:
         return False
 
 
-def _scan_versions_runtime(install_dir: Path) -> Optional[Path]:
+def _scan_versions_runtime(install_dir: Path,
+                           app_names: tuple = ("WorkBuddy-app.exe", "WorkBuddy.exe")) -> Optional[Path]:
     """新版安装布局：``<安装目录>/versions/<版本>/WorkBuddy-app.exe``。
 
     同机可能留有多个版本目录，取版本号最大的一个。
@@ -118,7 +160,7 @@ def _scan_versions_runtime(install_dir: Path) -> Optional[Path]:
         return None
     folders.sort(key=lambda d: tuple(int(x) for x in d.name.split(".")), reverse=True)
     for folder in folders:
-        for name in ("WorkBuddy-app.exe", "WorkBuddy.exe"):
+        for name in app_names:
             candidate = folder / name
             if _is_electron_runtime(candidate):
                 return candidate
@@ -128,38 +170,41 @@ def _scan_versions_runtime(install_dir: Path) -> Optional[Path]:
     return None
 
 
-def find_runtime() -> Optional[Path]:
-    """探测 WorkBuddy 的 Electron 运行时 exe。"""
-    override = os.environ.get("WORKBUDDY_EXE", "").strip()
+def find_runtime(version: str = "cn") -> Optional[Path]:
+    """探测 WorkBuddy（国内版 / 国际版）的 Electron 运行时 exe。"""
+    profile = _profile(version)
+    override = os.environ.get(profile["env_exe"], "").strip()
     if override and Path(override).is_file():
         return Path(override)
 
     # 1) 运行中的进程路径：用户装在哪都能找到
     #    新版主进程叫 WorkBuddy-app（真正 Electron 二进制）；WorkBuddy 是启动器
-    for proc_path in running_process_paths("WorkBuddy", "WorkBuddy-app"):
-        if "workbuddy" in proc_path.name.lower() and _is_electron_runtime(proc_path):
+    for proc_path in running_process_paths(*profile["processes"]):
+        if profile["process_keyword"] in proc_path.name.lower() and _is_electron_runtime(proc_path):
             return proc_path
 
     local = os.environ.get("LOCALAPPDATA") or str(Path.home() / "AppData" / "Local")
-    candidates = [
-        Path(local) / "Programs" / "WorkBuddy" / "WorkBuddy.exe",
-        Path(local) / "WorkBuddy" / "WorkBuddy.exe",
-    ]
+    candidates = []
+    for d in profile["install_dirs"]:
+        candidates.append(Path(local) / "Programs" / d / profile["launcher"])
+        candidates.append(Path(local) / d / profile["launcher"])
     # 2) 当前进程可见的 Program Files
     for env_name in ("ProgramFiles", "ProgramFiles(x86)"):
         base = os.environ.get(env_name)
         if base:
-            candidates.append(Path(base) / "WorkBuddy" / "WorkBuddy.exe")
+            for d in profile["install_dirs"]:
+                candidates.append(Path(base) / d / profile["launcher"])
     # 3) 任意盘符的 Program Files（装在 D:/E: 的常见情况）
     for root in drive_roots():
-        candidates.append(root / "Program Files" / "WorkBuddy" / "WorkBuddy.exe")
-        candidates.append(root / "Program Files (x86)" / "WorkBuddy" / "WorkBuddy.exe")
+        for d in profile["install_dirs"]:
+            candidates.append(root / "Program Files" / d / profile["launcher"])
+            candidates.append(root / "Program Files (x86)" / d / profile["launcher"])
 
     for p in candidates:
         if _is_electron_runtime(p):
             return p
         # 新版布局：真正的 Electron 主程序在同目录 versions/<版本>/ 下
-        found = _scan_versions_runtime(p.parent)
+        found = _scan_versions_runtime(p.parent, profile["app_names"])
         if found:
             return found
     return None
@@ -244,26 +289,28 @@ try{
 """
 
 
-def auto_detect() -> Dict[str, Any]:
-    """自动探测本机 WorkBuddy 凭据，成功返回明文 token（仅内存）。
+def auto_detect(version: str = "cn") -> Dict[str, Any]:
+    """自动探测本机 WorkBuddy（国内版 / 国际版）凭据，成功返回明文 token（仅内存）。
 
-    返回 {"ok": bool, "token":..., "uid":..., "domain":..., "error":..., "detail":...}
+    返回 {"ok": bool, "token":..., "uid":..., "domain":..., "endpoint":..., "error":..., "detail":...}
     """
-    result = {"ok": False, "token": "", "uid": "", "domain": "",
+    profile = _profile(version)
+    label = profile["label"]
+    result = {"ok": False, "token": "", "uid": "", "domain": "", "endpoint": "",
               "nickname": "", "phone": "", "uin": "", "error": "", "detail": ""}
     if sys.platform != "win32":
         result["error"] = "自动获取目前仅支持 Windows"
         return result
 
-    auth = find_auth_file()
+    auth = find_auth_file(version)
     if not auth:
-        result["error"] = "未找到 WorkBuddy 登录态文件，请先在桌面端登录"
-        result["detail"] = str(auth_file_candidates()[0])
+        result["error"] = f"未找到 {label} 登录态文件，请先在桌面端登录"
+        result["detail"] = str(auth_file_candidates(version)[0])
         return result
 
-    runtime = find_runtime()
+    runtime = find_runtime(version)
     if not runtime:
-        result["error"] = "未找到 WorkBuddy 运行时，请确认客户端已安装"
+        result["error"] = f"未找到 {label} 运行时，请确认客户端已安装"
         return result
     result["detail"] = f"运行时: {runtime}"
 
@@ -278,7 +325,8 @@ def auto_detect() -> Dict[str, Any]:
         # 明文 token（老版本）
         result.update({"ok": True, "token": token_obj.strip(),
                        "uid": str((data.get("account") or {}).get("uid", "")),
-                       "domain": str((data.get("auth") or {}).get("domain", ""))})
+                       "domain": str((data.get("auth") or {}).get("domain", "")),
+                       "endpoint": profile["endpoint"]})
         return result
 
     if not isinstance(token_obj, dict) or "$wbEncrypted" not in token_obj:
@@ -323,6 +371,7 @@ def auto_detect() -> Dict[str, Any]:
         result.update({"ok": True, "token": str(reply.get("token", "")),
                        "uid": str(reply.get("uid", "")),
                        "domain": str(reply.get("domain", "")),
+                       "endpoint": profile["endpoint"],
                        "nickname": str(reply.get("nickname", "")),
                        "phone": str(reply.get("phone", "")),
                        "uin": str(reply.get("uin", ""))})

@@ -205,11 +205,14 @@ class RealContractTests(unittest.TestCase):
         for row in registry.summary():
             self.assertIn(row["status"], ("active", "experimental", "unsupported"))
         # 没有签到活动的版本必须标明原因，避免被当成可启用版本
-        for platform, needle in (("trae", "没有每日签到"), ("workbuddy", "没有每日签到")):
-            row = next(r for r in registry.summary()
-                       if r["platform"] == platform and r["version"] == "global")
-            self.assertEqual(row["status"], "unsupported", f"{platform}.global 应标 unsupported")
-            self.assertIn(needle, row["note"])
+        row = next(r for r in registry.summary()
+                   if r["platform"] == "trae" and r["version"] == "global")
+        self.assertEqual(row["status"], "unsupported", "trae.global 应标 unsupported")
+        self.assertIn("没有每日签到", row["note"])
+        # WorkBuddy 国际版 2026-12 起有签到活动，必须是 active
+        row = next(r for r in registry.summary()
+                   if r["platform"] == "workbuddy" and r["version"] == "global")
+        self.assertEqual(row["status"], "active", "workbuddy.global 已有签到活动")
 
     def test_executor_records_drift_for_real_contract(self):
         with tempfile.TemporaryDirectory() as td:

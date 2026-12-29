@@ -312,20 +312,42 @@ class CacheAndFetchTests(unittest.TestCase):
         self.assertIsNone(info.remaining)
 
     def test_global_versions_skip_quota_with_neutral_message(self):
-        """国际版额度接口实测不可用：不发请求、不报错，只给中性提示。"""
-        for platform in ("workbuddy", "trae"):
-            with mock.patch.object(quota, "resolve_credential") as resolve, \
-                 mock.patch.object(quota, "_post_json") as post:
-                info = quota._fetch_one(_account(platform, "global"), False)
-            self.assertFalse(info.ok)
-            self.assertTrue(info.no_activity)
-            self.assertEqual(info.reason, "未提供活动签到")
-            self.assertIsNone(info.remaining)
-            self.assertFalse(post.called)
-            self.assertFalse(resolve.called)
-            d = info.to_dict()
-            self.assertTrue(d["no_activity"])
-            self.assertNotIn("HTTP 404", d["reason"])
+        """Trae 国际版没有活动：不发请求、不报错，只给中性提示。"""
+        with mock.patch.object(quota, "resolve_credential") as resolve, \
+             mock.patch.object(quota, "_post_json") as post:
+            info = quota._fetch_one(_account("trae", "global"), False)
+        self.assertFalse(info.ok)
+        self.assertTrue(info.no_activity)
+        self.assertEqual(info.reason, "未提供活动签到")
+        self.assertIsNone(info.remaining)
+        self.assertFalse(post.called)
+        self.assertFalse(resolve.called)
+        d = info.to_dict()
+        self.assertTrue(d["no_activity"])
+        self.assertNotIn("HTTP 404", d["reason"])
+
+    def test_workbuddy_global_queries_with_endpoint(self):
+        """WorkBuddy 国际版已有活动：配了 endpoint 就真实查额度，网关是 www.workbuddy.ai。"""
+        cred = Credential(token="tok", source="vault",
+                          fields={"uid": "u-g", "domain": "www.workbuddy.ai",
+                                  "endpoint": "https://www.workbuddy.ai"})
+        called = {}
+
+        def fake_post(url, body, headers, timeout=15):
+            called.setdefault("url", url)
+            if url.endswith("get-user-resource-summary"):
+                return {"code": 0, "data": {"Packages": [
+                    {"PackageCode": "TCACA_code_007_x", "CycleTotalCapacity": "60",
+                     "CycleRemainCapacity": "60", "CycleUsedCapacity": "0"}],
+                    "TotalCredits": "60"}}
+            return {"code": 0, "data": {"Accounts": []}}
+
+        with mock.patch.object(quota, "resolve_credential", return_value=cred), \
+             mock.patch.object(quota, "_post_json", side_effect=fake_post):
+            info = quota._fetch_one(_account("workbuddy", "global"), False)
+        self.assertTrue(info.ok, info.reason)
+        self.assertTrue(called["url"].startswith("https://www.workbuddy.ai/"))
+        self.assertEqual(info.remaining, 60)
 
     def test_http_404_on_supported_version_keeps_explicit_reason(self):
         """其它版本的真实接口失败仍保留明确原因，不被中性提示掩盖。"""

@@ -62,6 +62,29 @@ class AutofillTests(unittest.TestCase):
             paths,
         )
 
+    def test_global_auth_file_candidates_use_ai_file(self):
+        """国际版登录态在 workbuddy-desktop-ai.info，不能拿国内版文件顶替。"""
+        with mock.patch.dict("os.environ", {"LOCALAPPDATA": "/tmp/la"}):
+            paths = autofill.auth_file_candidates("global")
+        self.assertTrue(all(p.name == "workbuddy-desktop-ai.info" for p in paths), paths)
+        self.assertTrue(any("CodeBuddyExtension" in str(p) for p in paths))
+
+    def test_global_auto_detect_sets_endpoint(self):
+        """国际版凭据要带 endpoint=https://www.workbuddy.ai，否则接口地址拼不出来。"""
+        fake_auth = mock.Mock()
+        fake_auth.read_text.return_value = '{"auth":{"accessToken":{"$wbEncrypted":1,"envelope":"x"}}}'
+        payload = ('{"ok":true,"token":"t","uid":"u-gl","domain":"www.workbuddy.ai",'
+                   '"nickname":"a@b.c"}')
+        fake_proc = mock.Mock(stdout=payload, stderr="", returncode=0)
+        with mock.patch.object(autofill, "find_auth_file", return_value=fake_auth) as fa, \
+             mock.patch.object(autofill, "find_runtime", return_value=Path("r")) as fr, \
+             mock.patch("subprocess.run", return_value=fake_proc):
+            r = autofill.auto_detect("global")
+        self.assertTrue(r["ok"])
+        self.assertEqual(r["endpoint"], "https://www.workbuddy.ai")
+        fa.assert_called_once_with("global")
+        fr.assert_called_once_with("global")
+
 
 class OutputEncodingTests(unittest.TestCase):
     """运行时输出是 UTF-8，必须按 UTF-8 解码，否则中文昵称会变成「鏈濋潰」乱码。"""
@@ -89,6 +112,15 @@ class FindRuntimeTests(unittest.TestCase):
              mock.patch.object(autofill, "running_process_paths", return_value=[fake]), \
              mock.patch.object(autofill, "_is_electron_runtime", return_value=True):
             self.assertEqual(autofill.find_runtime(), fake)
+
+    def test_global_runtime_uses_workbuddyai_process(self):
+        """国际版查询 WorkBuddyAI / WorkBuddyAI-app 进程，不能拿国内版 WorkBuddy 的。"""
+        fake = Path("D:/Program Files/workbuddyai/versions/5.13.4/WorkBuddyAI-app.exe")
+        with mock.patch.dict("os.environ", {"WORKBUDDY_AI_EXE": ""}), \
+             mock.patch.object(autofill, "running_process_paths", return_value=[fake]) as rp, \
+             mock.patch.object(autofill, "_is_electron_runtime", return_value=True):
+            self.assertEqual(autofill.find_runtime("global"), fake)
+        rp.assert_called_once_with("WorkBuddyAI", "WorkBuddyAI-app")
 
     def test_env_override_wins(self):
         with mock.patch.dict("os.environ", {"WORKBUDDY_EXE": "C:/x/WorkBuddy.exe"}), \
